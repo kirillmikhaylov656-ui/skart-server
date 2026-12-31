@@ -179,6 +179,7 @@ app.patch('/api/me', auth, (req, res) => {
   res.json(db.prepare('SELECT id,name,phone,qr,avatar,theme,last_seen FROM users WHERE id=?').get(req.user.id));
 });
 
+// ---------- Друзья: по QR ----------
 app.post('/api/friends/add', auth, (req, res) => {
   const qr = sanitizeText(req.body?.qr, 40);
   const target = db.prepare('SELECT id,name FROM users WHERE qr=?').get(qr);
@@ -191,6 +192,27 @@ app.post('/api/friends/add', auth, (req, res) => {
   io.to('user:' + target.id).emit('friends:update');
   io.to('user:' + req.user.id).emit('friends:update');
   res.json({ ok: true, friend: { id: target.id, name: target.name } });
+});
+
+// ---------- Друзья: по номеру телефона ----------
+app.post('/api/friends/addByPhone', auth, (req, res) => {
+  try {
+    const phone = normalizePhone(req.body?.phone);
+    if (phone.length < 8) return res.status(400).json({ error: 'Некорректный номер' });
+    const target = db.prepare('SELECT id,name,phone FROM users WHERE phone=?').get(phone);
+    if (!target) return res.status(404).json({ error: 'Пользователь с таким номером не найден' });
+    if (target.id === req.user.id) return res.status(400).json({ error: 'Это ваш номер' });
+
+    const [a, b] = [req.user.id, target.id].sort((x, y) => x - y);
+    db.prepare('INSERT OR IGNORE INTO friendships (a,b,created) VALUES (?,?,?)').run(a, b, now());
+
+    io.to('user:' + target.id).emit('friends:update');
+    io.to('user:' + req.user.id).emit('friends:update');
+    res.json({ ok: true, friend: { id: target.id, name: target.name } });
+  } catch (e) {
+    console.error('addByPhone error:', e);
+    res.status(500).json({ error: 'Ошибка сервера' });
+  }
 });
 
 app.get('/api/friends', auth, (req, res) => {
